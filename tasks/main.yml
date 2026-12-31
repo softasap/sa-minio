@@ -1,5 +1,75 @@
 ---
 # tasks file for sa-minio
-  - include_tasks: __detect_init_system.yml
 
-  - include_tasks: tasks_minio.yml
+- name: Minio | add minio group
+  ansible.builtin.group:
+    name: "{{ minio_group }}"
+    state: present
+  become: true
+  when: options_create_minio_user
+  tags:
+    - minio
+
+- name: Minio | add minio user
+  ansible.builtin.user:
+    name: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    shell: /bin/false
+    createhome: false
+    state: present
+  become: true
+  when: options_create_minio_user
+  tags:
+    - minio
+
+- name: Minio | create home directory
+  ansible.builtin.file:
+    path: "{{ minio_home }}"
+    state: directory
+    owner: root
+    group: "{{ minio_group }}"
+    mode: "0755"
+  become: true
+  tags:
+    - minio
+
+- name: Minio | create data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: "0750"
+  become: true
+  loop: "{{ minio_data_dirs }}"
+  tags:
+    - minio
+
+- name: Minio | create configuration directory
+  ansible.builtin.file:
+    path: /etc/minio
+    state: directory
+    owner: "{{ minio_user }}"
+    group: "{{ minio_group }}"
+    mode: "0750"
+  become: true
+  tags:
+    - minio
+
+- name: Minio | create env directory
+  # /etc/default is Debian convention; other families may lack it
+  ansible.builtin.file:
+    path: /etc/default
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: option_install_minio_server
+  tags:
+    - minio
+
+- name: Minio | apply minio server and client tasks
+  ansible.builtin.include_tasks: tasks_minio.yml
+  tags:
+    - minio

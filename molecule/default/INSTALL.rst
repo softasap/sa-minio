@@ -1,12 +1,12 @@
-*******
+********
 Vagrant driver installation guide
-*******
+********
 
 Requirements
 ============
 
 * Vagrant
-* Virtualbox, Parallels, VMware Fusion, VMware Workstation or VMware Desktop
+* vagrant-libvirt provider (KVM/QEMU is the default provider)
 * python-vagrant
 
 Install
@@ -14,4 +14,7 @@ Install
 
 .. code-block:: bash
 
-    $ sudo pip install python-vagrant
+    $ poetry install
+
+Libvirt host prerequisites: active libvirt daemon, user in ``libvirt`` +
+``kvm`` groups, ``/dev/kvm`` present.

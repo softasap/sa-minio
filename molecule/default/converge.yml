@@ -3,14 +3,32 @@
   hosts: all
 
   pre_tasks:
-    - debug: msg="Pre tasks section for {{ansible_host}}"
+    - name: Wait for cloud-init to settle on freshly created boxes
+      ansible.builtin.shell: |
+        if ! command -v cloud-init >/dev/null 2>&1; then
+          exit 0
+        fi
+        timeout 300 cloud-init status --wait
+        rc=$?
+        if [ "$rc" -eq 124 ]; then
+          echo "cloud-init still running after 300s — refusing to converge into a half-booted box" >&2
+          exit 1
+        fi
+        exit 0
+      changed_when: false
 
-    - set_fact:
-        remote_ip_address: "{{ ansible_host }}"
+    - name: Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
 
-    - include_vars: "playbook_vars.yml"
+    - name: Display OS family and init system
+      ansible.builtin.debug:
+        msg: "{{ ansible_os_family }} / {{ ansible_service_mgr }}"
 
-  roles:
-     - {
-        role: "sa-minio"
-       }
+    - name: Include molecule role overrides
+      ansible.builtin.include_vars: "vars/playbook_vars.yml"
+
+  tasks:
+    - name: Apply role under test
+      ansible.builtin.include_role:
+        name: "{{ role_under_test }}"

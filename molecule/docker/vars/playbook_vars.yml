@@ -1,0 +1,7 @@
+---
+# Molecule-only role overrides (docker scenario). The mc client is enabled so
+# the verify GOLD S3 round-trip drives the role's own client install mechanism.
+# Static binary + userspace service: the round-trip works in containers.
+minio_access_key: minioadmin
+minio_secret_key: minio-admin-test
+option_install_minio_client: true
