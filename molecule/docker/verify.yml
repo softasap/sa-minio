@@ -1,0 +1,233 @@
+---
+# Ansible verifier for the docker scenario. Same acceptance as the default
+# scenario minus the openrc branch (containers are Ubuntu with real systemd
+# via the safe cgroup-v2 recipe, so systemd asserts stay).
+# The GOLD S3 round-trip works in containers: minio is a static userspace
+# binary; the listener assert targets the CONFIGURED address which inside a
+# container resolves to the container's own default interface.
+- name: Verify sa-minio (docker)
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    minio_home: "{{ hostvars[inventory_hostname].minio_home | default('/opt/minio') }}"
+    minio_user: "{{ hostvars[inventory_hostname].minio_user | default('minio') }}"
+    minio_server_port: "{{ hostvars[inventory_hostname].minio_server_port | default(9091) }}"
+    minio_server_version: "{{ hostvars[inventory_hostname].minio_server_version | default('RELEASE.2025-04-22T22-12-26Z') }}"
+    minio_client_version: "{{ hostvars[inventory_hostname].minio_client_version | default('RELEASE.2025-08-13T08-35-41Z') }}"
+    option_install_minio_client: "{{ hostvars[inventory_hostname].option_install_minio_client | default(false) }}"
+  tasks:
+    - name: Include molecule role overrides
+      # verify is a separate play — the converge-time include_vars does not
+      # carry over; without this the GOLD block would silently skip
+      # (option_install_minio_client would resolve to false here).
+      ansible.builtin.include_vars: "vars/playbook_vars.yml"
+
+    - name: Verify | Assert minio binary is present at the legacy path
+      ansible.builtin.stat:
+        path: "{{ minio_home }}/minio"
+      register: minio_binary
+
+    - name: Verify | Assert binary exists and is executable
+      ansible.builtin.assert:
+        that:
+          - minio_binary.stat.exists
+          - minio_binary.stat.executable
+        fail_msg: "{{ minio_home }}/minio not found or not executable"
+        success_msg: "minio binary present at {{ minio_binary.stat.path }} (dedicated user {{ minio_user }})"
+
+    - name: Verify | Assert dedicated service user exists
+      ansible.builtin.command: "id {{ minio_user }}"
+      changed_when: false
+      register: minio_user_check
+      # noqa: command-instead-of-module
+
+    - name: Verify | Evaluate user check
+      ansible.builtin.assert:
+        that:
+          - minio_user_check.rc == 0
+        fail_msg: "user {{ minio_user }} does not exist"
+        success_msg: "dedicated user present ({{ minio_user_check.stdout }})"
+
+    - name: Verify | Report installed minio server version
+      ansible.builtin.command: "{{ minio_home }}/minio --version"
+      changed_when: false
+      register: minio_version_out
+
+    - name: Verify | Assert installed server RELEASE matches {{ minio_server_version }}
+      ansible.builtin.assert:
+        that:
+          - minio_server_version in minio_version_out.stdout
+          - minio_version_out.stdout is search('RELEASE\\.\\d{4}-\\d{2}-\\d{2}')
+        fail_msg: "installed minio is not {{ minio_server_version }} or unparsable: {{ minio_version_out.stdout_lines | first }}"
+        success_msg: "minio --version reports installed RELEASE {{ minio_version_out.stdout_lines | first | regex_search('RELEASE\\.[0-9T-]+Z') }} (matches pinned {{ minio_server_version }})"
+
+    - name: Verify | Report installed mc client version
+      ansible.builtin.command: "{{ minio_home }}/mc --version"
+      changed_when: false
+      register: minio_mc_version_out
+      when: option_install_minio_client | bool
+
+    - name: Verify | Assert installed mc RELEASE matches {{ minio_client_version }}
+      ansible.builtin.assert:
+        that:
+          - minio_client_version in minio_mc_version_out.stdout
+        fail_msg: "installed mc is not {{ minio_client_version }}: {{ minio_mc_version_out.stdout_lines | first }}"
+        success_msg: "mc --version reports installed {{ minio_client_version }} (official GitHub release)"
+      when: option_install_minio_client | bool
+
+    - name: Verify | Assert service is active (systemd)
+      ansible.builtin.command: systemctl is-active minio
+      changed_when: false
+      register: minio_active
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert service is enabled (systemd)
+      ansible.builtin.command: systemctl is-enabled minio
+      changed_when: false
+      register: minio_enabled
+      # noqa: command-instead-of-module
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Assert minio running and enabled (systemd)
+      ansible.builtin.assert:
+        that:
+          - minio_active.stdout | trim == 'active'
+          - minio_enabled.stdout | trim == 'enabled'
+        fail_msg: "minio service is not running/enabled ({{ minio_active.stdout | trim }}/{{ minio_enabled.stdout | trim }})"
+        success_msg: "minio systemd service is running and enabled"
+      when: ansible_service_mgr == 'systemd'
+
+    - name: Verify | Read the envfile
+      # envfile is the authoritative record of what the role CONFIGURED —
+      # do not re-guess the address via facts (may race on multi-NIC hosts).
+      ansible.builtin.slurp:
+        src: /etc/default/minio
+      register: minio_envfile
+
+    - name: Verify | Decode envfile
+      ansible.builtin.set_fact:
+        minio_env_content: "{{ minio_envfile.content | b64decode }}"
+
+    - name: Verify | Parse the configured address and port from the envfile
+      # regex_search returns a 1-element LIST in this ansible; unwrap with first
+      ansible.builtin.set_fact:
+        minio_config_addr: "{{ minio_env_content | regex_search('--address ([^ \"]+):([0-9]+)', '\\1') | default([''], true) | first }}"
+        minio_config_port: "{{ minio_env_content | regex_search('--address ([^ \"]+):([0-9]+)', '\\2') | default([''], true) | first }}"
+
+    - name: Verify | Assert configured port matches the role default
+      ansible.builtin.assert:
+        that:
+          - "minio_config_port | string == minio_server_port | string"
+        fail_msg: "envfile carries port {{ minio_config_port }}, expected {{ minio_server_port }}"
+        success_msg: "templated minio_server_port ({{ minio_server_port }}) observable in the envfile"
+
+    - name: Verify | Collect TCP listeners
+      ansible.builtin.command: ss -tln
+      changed_when: false
+      register: minio_listeners
+
+    - name: Verify | Assert listener bound on the configured address and port
+      ansible.builtin.assert:
+        that:
+          - "minio_config_addr ~ ':' ~ minio_config_port in minio_listeners.stdout"
+        fail_msg: "no listener bound on {{ minio_config_addr }}:{{ minio_config_port }}"
+        success_msg: "minio listener bound on {{ minio_config_addr }}:{{ minio_config_port }} (configured address, not hardcoded)"
+
+    - name: Verify | Assert templated properties observable in the envfile
+      ansible.builtin.assert:
+        that:
+          - "'MINIO_VOLUMES=' in minio_env_content"
+          - "(minio_home ~ '/data') in minio_env_content"
+          - "'MINIO_OPTS=' in minio_env_content"
+        fail_msg: "templated data dirs not observable in /etc/default/minio"
+        success_msg: "envfile carries templated MINIO_VOLUMES ({{ minio_home }}/data) and MINIO_OPTS"
+
+    - name: Verify | Parse root credentials from the envfile
+      # regex_search returns a 1-element LIST in this ansible; unwrap with first
+      ansible.builtin.set_fact:
+        minio_gold_user: "{{ minio_env_content | regex_search('MINIO_ROOT_USER=\"([^\"]+)\"', '\\1') | default([''], true) | first }}"
+        minio_gold_password: "{{ minio_env_content | regex_search('MINIO_ROOT_PASSWORD=\"([^\"]+)\"', '\\1') | default([''], true) | first }}"
+
+    - name: Verify | Assert root credentials configured
+      ansible.builtin.assert:
+        that:
+          - minio_gold_user | length > 0
+          - minio_gold_password | length > 0
+        fail_msg: "MINIO_ROOT_USER / MINIO_ROOT_PASSWORD not found in /etc/default/minio"
+        success_msg: "root credentials present in envfile (user {{ minio_gold_user }})"
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Wait for API readiness (health endpoint)
+      # bounded retry — never sleep; /minio/health/live returns 200 when live
+      ansible.builtin.uri:
+        url: "http://{{ minio_config_addr }}:{{ minio_config_port }}/minio/health/live"
+        return_content: false
+      register: minio_health
+      until: minio_health.status == 200
+      retries: 10
+      delay: 5
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Write local payload file
+      ansible.builtin.copy:
+        content: "minio-gold-roundtrip-{{ inventory_hostname }}-2026-12-28"
+        dest: /tmp/minio-gold-payload.txt
+        mode: "0644"
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Configure mc alias with envfile credentials
+      ansible.builtin.command:
+        argv:
+          - "{{ minio_home }}/mc"
+          - alias
+          - set
+          - goldlocal
+          - "http://{{ minio_config_addr }}:{{ minio_config_port }}"
+          - "{{ minio_gold_user }}"
+          - "{{ minio_gold_password }}"
+      changed_when: true
+      timeout: 15
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Create bucket
+      ansible.builtin.command:
+        argv:
+          - "{{ minio_home }}/mc"
+          - mb
+          - --ignore-existing
+          - goldlocal/goldbucket
+      changed_when: true
+      timeout: 15
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Copy object into the bucket
+      ansible.builtin.command:
+        argv:
+          - "{{ minio_home }}/mc"
+          - cp
+          - /tmp/minio-gold-payload.txt
+          - goldlocal/goldbucket/gold-object.txt
+      changed_when: true
+      timeout: 15
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Cat the object back
+      ansible.builtin.command:
+        argv:
+          - "{{ minio_home }}/mc"
+          - cat
+          - goldlocal/goldbucket/gold-object.txt
+      changed_when: false
+      timeout: 15
+      register: minio_gold_cat
+      when: option_install_minio_client | bool
+
+    - name: Verify | GOLD | Assert S3 round-trip payload matches
+      ansible.builtin.assert:
+        that:
+          - minio_gold_cat.stdout | trim == ("minio-gold-roundtrip-" ~ inventory_hostname ~ "-2026-12-28")
+        fail_msg: "GOLD round-trip payload mismatch: {{ minio_gold_cat.stdout | trim }}"
+        success_msg: "GOLD S3 round-trip OK — mc mb/cp/cat against http://{{ minio_config_addr }}:{{ minio_config_port }} returned payload '{{ minio_gold_cat.stdout | trim }}'"
+      when: option_install_minio_client | bool

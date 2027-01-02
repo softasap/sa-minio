@@ -1,0 +1,22 @@
+[Unit]
+Description=MinIO object storage
+Documentation=https://min.io/docs/minio/linux/index.html
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+WorkingDirectory={{ minio_home }}
+User={{ minio_user }}
+Group={{ minio_group }}
+EnvironmentFile=/etc/default/minio
+ExecStart={{ minio_home }}/minio server $MINIO_OPTS $MINIO_VOLUMES
+Restart=on-failure
+StandardOutput=journal
+StandardError=inherit
+LimitNOFILE=65536
+TimeoutStopSec=0
+KillSignal=SIGTERM
+SendSIGKILL=no
+
+[Install]
+WantedBy=multi-user.target

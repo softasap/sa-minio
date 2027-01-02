@@ -6,3 +6,13 @@ local*.sh
 __pycache__/
 **/*/__pycache__
 *.pyc
+*.bak
+*.gz
+*.tar.gz
+*.tgz
+.venv
+.cache
+.aid*
+.ansible
+auto-patch.sh
+.python-version

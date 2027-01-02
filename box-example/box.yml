@@ -1,24 +1,28 @@
 ---
-- hosts: www
+- name: Example MinIO standalone object storage
+  hosts: www
+  become: true
 
   vars:
-    - root_dir: ..
-
+    root_dir: ..
 
   pre_tasks:
-    - debug: msg="Pre tasks section"
+    - name: Display pre tasks section
+      ansible.builtin.debug:
+        msg: "Pre tasks section"
 
   roles:
-     - {
-         role: "sa-minio",
-         minio_server_addr: "{{ansible_default_ipv4.address}}",
-         minio_server_opts: "",
-         minio_user: minio,
-         minio_access_key: "XCF1G7SEAZ1O04QM83WN",
-         minio_secret_key: "7cloFo3jrfOdxTMTyBPNXlWK2EB6nd72YGBC0cTt"
-
-       }
+    # Standalone consumer pattern: role referenced by its galaxy name, driven
+    # by plain vars (NOT the molecule include_role indirection).
+    - role: sa-minio
+      minio_server_addr: "{{ ansible_default_ipv4.address }}"
+      minio_server_opts: ""
+      minio_user: minio
+      # modern MinIO refuses to start without root credentials — set your own
+      minio_access_key: "CHANGE_ME_ACCESS_KEY"
+      minio_secret_key: "CHANGE_ME_SECRET_PASSWORD"
 
   tasks:
-
-    - debug: msg="Tasks section"
+    - name: Display tasks section
+      ansible.builtin.debug:
+        msg: "Tasks section"
