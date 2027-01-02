@@ -1,7 +1,7 @@
 sa-minio
 =========
 
-[![CI](https://github.com/softasap/sa-minio/actions/workflows/ci.yml/badge.svg)](https://github.com/softasap/sa-minio/actions/workflows/ci.yml)
+[![Build Status](https://github.com/softasap/sa-minio/workflows/CI/badge.svg?event=push)](https://github.com/softasap/sa-minio/actions?query=workflow%3ACI)
 
 
 Minio is a distributed object storage server built for cloud applications and devops.
