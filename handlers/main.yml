@@ -1,7 +1,22 @@
 ---
 # handlers file for sa-minio
 
-- name: restart minio
-  service: name=minio state=restarted
-  become: yes
-  when: docker_test is not defined
+- name: Restart minio
+  # systemd unit template changes need daemon-reload before restart
+  ansible.builtin.systemd:
+    name: minio
+    state: restarted
+    daemon_reload: true
+    enabled: true
+  become: true
+  when: ansible_service_mgr == 'systemd'
+  listen: Restart minio
+
+- name: Restart minio (openrc)
+  ansible.builtin.service:
+    name: minio
+    state: restarted
+    enabled: true
+  become: true
+  when: ansible_service_mgr != 'systemd'
+  listen: Restart minio

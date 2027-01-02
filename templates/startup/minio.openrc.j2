@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+
+name="minio"
+description="MinIO object storage"
+# envfile is the single config source on every family (verify asserts it).
+# Source at SCRIPT level: command_args below expands at parse time, so vars
+# sourced inside start_pre() would arrive too late (observed: server fell
+# back to default :9000). Export so the supervised daemon child inherits.
+[ -r /etc/default/minio ] && { . /etc/default/minio; export MINIO_VOLUMES MINIO_OPTS MINIO_ROOT_USER MINIO_ROOT_PASSWORD; }
+command="{{ minio_home }}/minio"
+command_args="server $MINIO_OPTS $MINIO_VOLUMES"
+command_background="yes"
+command_user="{{ minio_user }}:{{ minio_group }}"
+pidfile="/run/minio.pid"
+output_log="/var/log/minio/server.log"
+error_log="/var/log/minio/error.log"
+
+depend() {
+  need net
+  after firewall
+}

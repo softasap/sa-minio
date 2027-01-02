@@ -1,22 +1,50 @@
 ---
 # defaults file for sa-minio
 
-role_dir: "{{role_path}}"
+role_dir: "{{ role_path }}"
 
 minio_home: "/opt/minio"
 minio_data_dirs:
-  - "{{minio_home}}/data"
+  - "{{ minio_home }}/data"
 
-minio_server_addr: "{{ansible_default_ipv4.address}}"
+# Interface address minio binds to (NOT loopback — reachable from consumers)
+minio_server_addr: "{{ ansible_default_ipv4.address }}"
 minio_server_port: 9091
 
 minio_server_opts: ""
 
 minio_user: minio
+minio_group: "{{ minio_user }}"
 
+# MinIO (community final release) REFUSES to start without root credentials:
+# the envfile needs MINIO_ROOT_USER / MINIO_ROOT_PASSWORD. The legacy
+# MINIO_ACCESS_KEY / MINIO_SECRET_KEY env names were removed upstream.
+# Leave these undefined and the service fails to start with MinIO's own
+# "Credentials for root user not specified" error — set them in your vars.
 # minio_access_key:
 # minio_secret_key:
 
 options_create_minio_user: true
 option_install_minio_server: true
 option_install_minio_client: false
+
+# --- Distribution source (README §"Upstream distribution status") ------------
+# Decision trail: owner approved "M1 — pin the final release via the
+# checksummed Homebrew bottle" (2026-12-28); live testing then showed the
+# bottle binary cannot execute outside Homebrew (placeholder ELF interpreter
+# @@HOMEBREW_PREFIX@@/lib/ld.so, no bundled glibc), so the implemented pin is
+# the LAST upstream release still carrying official MinIO-built binaries as
+# GitHub release assets. Same get_url + checksum mechanism; owner-repointable.
+# Upstream ARCHIVED the community edition: dl.min.io serves 410 for every
+# community binary (floating + archive paths) and the Docker Hub repository is
+# gone. The legacy floating-latest channel no longer exists, so the role pins
+# the LAST upstream release that still carries official MinIO-built binaries
+# as GitHub release assets (the purge started mid-2025; the project's final
+# tag RELEASE.2025-10-15T17-29-55Z is source-only). mc's final release still
+# ships official binaries. Both downloads are checksum-verified.
+minio_server_version: "RELEASE.2025-04-22T22-12-26Z"
+minio_server_dist_url: "https://github.com/minio/minio/releases/download/{{ minio_server_version }}/minio.linux-amd64.{{ minio_server_version }}"
+minio_server_dist_checksum: "sha256:53e2a2cb16c5366ea6fbbc479c19ddb4c6a0948273e752f740fb1fbf27bb817c"
+minio_client_version: "RELEASE.2025-08-13T08-35-41Z"
+minio_client_dist_url: "https://github.com/minio/mc/releases/download/{{ minio_client_version }}/mc.linux-amd64.{{ minio_client_version }}"
+minio_client_dist_checksum: "sha256:01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891"
